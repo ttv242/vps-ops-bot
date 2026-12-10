@@ -23,12 +23,12 @@ jobs:
           if not api_key:
               raise RuntimeError("Missing GEMINI_API_KEY")
 
-          exclude_dirs = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build"}
+          exclude_dirs = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", "data"}
           allowed_exts = {
               ".py", ".sh", ".js", ".ts", ".jsx", ".tsx",
-              ".json", ".yml", ".yaml", ".toml", ".env.example", ".md"
+              ".json", ".yml", ".yaml", ".toml", ".env-example", ".env.example", ".md"
           }
-          max_total_chars = 250_000  # Giới hạn an toàn để không vượt context
+          max_total_chars = 120_000
 
           chunks = []
           total_chars = 0
@@ -38,7 +38,7 @@ jobs:
               for fname in sorted(files):
                   fpath = os.path.join(root, fname)
                   _, ext = os.path.splitext(fname)
-                  if ext not in allowed_exts and fname != ".env.example":
+                  if ext not in allowed_exts and fname not in {".env-example", ".env.example"}:
                       continue
                   try:
                       with open(fpath, "r", encoding="utf-8", errors="ignore") as f:
@@ -57,12 +57,12 @@ jobs:
 
           repo_dump = "".join(chunks)
           prompt = (
-              "Hãy đọc toàn bộ mã nguồn của repository dưới đây, tóm tắt kiến trúc/chức năng, "
+              "Hãy đọc mã nguồn repository dưới đây, tóm tắt ngắn gọn kiến trúc/chức năng, "
               "chỉ ra lỗi tiềm ẩn, rủi ro bảo mật và gợi ý cải thiện cụ thể:\n"
               + repo_dump
           )
 
-          url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key={api_key}"
+          url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={api_key}"
           payload = {
               "contents": [
                   {"parts": [{"text": prompt}]}
@@ -76,7 +76,7 @@ jobs:
               method="POST"
           )
 
-          with urllib.request.urlopen(req, timeout=120) as resp:
+          with urllib.request.urlopen(req, timeout=300) as resp:
               data = json.loads(resp.read().decode("utf-8"))
 
           candidates = data.get("candidates", [])
