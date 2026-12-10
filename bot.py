@@ -1,3 +1,4 @@
+import pathlib
 from datetime import datetime
 import os, logging, re, time, json, html, random, threading, subprocess, http.client, socket, urllib.request, urllib.parse, urllib.error
 
@@ -68,14 +69,46 @@ def load_saved_offset():
 
 def save_offset(v):
     try:
-        pathlib.Path("/app/ops_host/data/poll_err.log").open("a", encoding="utf-8").write("save_offset_err: " + type(e).__name__ + ": " + str(e) + "
-")
+        q = pathlib.Path(OFFSET_FILE)
+        q.parent.mkdir(parents=True, exist_ok=True)
+        q.write_text(str(v), encoding="utf-8")
+    except Exception as e:
+        try:
+            err_p = pathlib.Path("data/poll_err.log")
+            err_p.parent.mkdir(parents=True, exist_ok=True)
+            err_p.open("a", encoding="utf-8").write("save_offset_err: " + type(e).__name__ + ": " + str(e) + "\n")
+        except Exception:
+            pass
     with state_lock:
         memory_log.append(redact_secrets(entry)[:600])
         if len(memory_log) > 20:
             del memory_log[:-20]
         save_memory()
 
+
+def save_memory():
+    try:
+        mp = pathlib.Path(MEMORY_FILE)
+        mp.parent.mkdir(parents=True, exist_ok=True)
+        with state_lock:
+            snap = list(memory_log[-20:])
+        mp.write_text(json.dumps(snap, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def load_memory():
+    try:
+        mp = pathlib.Path(MEMORY_FILE)
+        if not mp.exists():
+            return
+        data = json.loads(mp.read_text(encoding="utf-8"))
+        if isinstance(data, list):
+            with state_lock:
+                memory_log.clear()
+                memory_log.extend(str(x)[:600] for x in data[-20:])
+    except Exception:
+        pass
 
 def get_memory_text():
     with state_lock:
@@ -702,6 +735,8 @@ threading.Thread(target=monitor_loop, daemon=True).start()
 threading.Thread(target=auto_pipeline_loop, daemon=True).start()
 
 offset = load_saved_offset()
+if callable(globals().get("load_memory")):
+    load_memory()
 while True:
     try:
         params = {"timeout": 25, "allowed_updates": json.dumps(["message", "callback_query"])}
@@ -758,7 +793,4 @@ while True:
                     buttons=[[{"text": "📊 Status", "callback_data": "show_status"}, {"text": "⚡ Auto Task", "callback_data": "run_task"}]]
                 )
     except Exception as e:
-        import traceback; pathlib.Path("/app/ops_host/data/poll_err.log").open("a", encoding="utf-8").write(traceback.format_exc() + "
-"); time.sleep(5)
-"); time.sleep(5)
-load_memory()
+        import traceback; err_p = pathlib.Path("data/poll_err.log"); err_p.parent.mkdir(parents=True, exist_ok=True); err_p.open("a", encoding="utf-8").write(traceback.format_exc() + "\n"); time.sleep(5)
