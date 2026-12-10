@@ -29,7 +29,7 @@ ENV_CONTEXT = (
     "conn=http.client.HTTPConnection('localhost', timeout=10); conn.sock=s; conn.request('GET', '/containers/json?all=1')"
 )
 
-state_lock = threading.Lock()
+state_lock = threading.RLock()
 last_alert_ts = 0.0
 last_alert_sig = ""
 pending_cmds = {}
@@ -80,7 +80,7 @@ def save_offset(v):
         except Exception:
             pass
     with state_lock:
-        memory_log.append(redact_secrets(entry)[:600])
+        memory_log.append(redact_secrets(f"offset={v}")[:600])
         if len(memory_log) > 20:
             del memory_log[:-20]
         save_memory()
@@ -317,7 +317,7 @@ def call_gemini_model(model, prompt):
         "contents": [{"parts": [{"text": prompt}]}]
     }).encode()
     req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as resp:
+    with urllib.request.urlopen(req, timeout=20) as resp:
         res = json.loads(resp.read().decode())
     parts = res.get("candidates", [{}])[0].get("content", {}).get("parts", [])
     return "".join(p.get("text", "") for p in parts).strip()
@@ -328,7 +328,7 @@ def ask_gemini_raw(prompt):
         return None, "Chưa cấu hình GEMINI_API_KEY thật trong .env."
     last_err = ""
     for model in GEMINI_MODELS:
-        for delay in (0, 2, 4):
+        for delay in (0, 1):
             if delay:
                 time.sleep(delay)
             try:
@@ -344,6 +344,14 @@ def ask_gemini_raw(prompt):
             except Exception as e:
                 last_err = f"{model}: {str(e)[:200]}"
     return None, f"Tạm bận/lỗi: {redact_secrets(last_err)}"
+
+
+def push_memory(entry):
+    with state_lock:
+        memory_log.append(redact_secrets(str(entry))[:600])
+        if len(memory_log) > 20:
+            del memory_log[:-20]
+        save_memory()
 
 
 def ask_gemini(prompt):
