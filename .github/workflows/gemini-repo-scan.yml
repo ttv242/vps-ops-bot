@@ -1,0 +1,90 @@
+name: Scan Full Repo with Gemini
+
+on:
+  push:
+    branches: [ "master", "main" ]
+  workflow_dispatch:
+
+jobs:
+  scan-repo:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Collect repo code and send to Gemini API
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python3 - << 'PYEOF'
+          import os, json, urllib.request
+
+          api_key = os.environ.get("GEMINI_API_KEY")
+          if not api_key:
+              raise RuntimeError("Missing GEMINI_API_KEY")
+
+          exclude_dirs = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build"}
+          allowed_exts = {
+              ".py", ".sh", ".js", ".ts", ".jsx", ".tsx",
+              ".json", ".yml", ".yaml", ".toml", ".env.example", ".md"
+          }
+          max_total_chars = 250_000  # Giới hạn an toàn để không vượt context
+
+          chunks = []
+          total_chars = 0
+
+          for root, dirs, files in os.walk("."):
+              dirs[:] = [d for d in dirs if d not in exclude_dirs]
+              for fname in sorted(files):
+                  fpath = os.path.join(root, fname)
+                  _, ext = os.path.splitext(fname)
+                  if ext not in allowed_exts and fname != ".env.example":
+                      continue
+                  try:
+                      with open(fpath, "r", encoding="utf-8", errors="ignore") as f:
+                          content = f.read()
+                  except Exception:
+                      continue
+
+                  block = f"\n--- FILE: {fpath} ---\n{content}\n"
+                  if total_chars + len(block) > max_total_chars:
+                      chunks.append("\n[TRUNCATED: reached max_total_chars limit]\n")
+                      break
+                  chunks.append(block)
+                  total_chars += len(block)
+              if total_chars >= max_total_chars:
+                  break
+
+          repo_dump = "".join(chunks)
+          prompt = (
+              "Hãy đọc toàn bộ mã nguồn của repository dưới đây, tóm tắt kiến trúc/chức năng, "
+              "chỉ ra lỗi tiềm ẩn, rủi ro bảo mật và gợi ý cải thiện cụ thể:\n"
+              + repo_dump
+          )
+
+          url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
+          payload = {
+              "contents": [
+                  {"parts": [{"text": prompt}]}
+              ]
+          }
+
+          req = urllib.request.Request(
+              url,
+              data=json.dumps(payload).encode("utf-8"),
+              headers={"Content-Type": "application/json"},
+              method="POST"
+          )
+
+          with urllib.request.urlopen(req, timeout=120) as resp:
+              data = json.loads(resp.read().decode("utf-8"))
+
+          candidates = data.get("candidates", [])
+          if candidates:
+              parts = candidates[0].get("content", {}).get("parts", [])
+              output_text = "\n".join(p.get("text", "") for p in parts if "text" in p)
+              print("=== GEMINI REPO ANALYSIS ===")
+              print(output_text)
+          else:
+              print("No candidates returned:", json.dumps(data, ensure_ascii=False))
+          PYEOF
