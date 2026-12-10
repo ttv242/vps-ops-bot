@@ -17,7 +17,7 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           python3 - << 'PYEOF'
-          import os, json, urllib.request
+          import os, json, time, urllib.request, urllib.error
 
           api_key = os.environ.get("GEMINI_API_KEY")
           if not api_key:
@@ -62,22 +62,48 @@ jobs:
               + repo_dump
           )
 
-          url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={api_key}"
           payload = {
               "contents": [
                   {"parts": [{"text": prompt}]}
               ]
           }
+          raw_body = json.dumps(payload).encode("utf-8")
 
-          req = urllib.request.Request(
-              url,
-              data=json.dumps(payload).encode("utf-8"),
-              headers={"Content-Type": "application/json"},
-              method="POST"
-          )
+          models = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-flash-latest"]
+          data = None
+          last_err = None
 
-          with urllib.request.urlopen(req, timeout=300) as resp:
-              data = json.loads(resp.read().decode("utf-8"))
+          for model in models:
+              url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+              for attempt in range(1, 4):
+                  req = urllib.request.Request(
+                      url,
+                      data=raw_body,
+                      headers={"Content-Type": "application/json"},
+                      method="POST"
+                  )
+                  try:
+                      with urllib.request.urlopen(req, timeout=180) as resp:
+                          data = json.loads(resp.read().decode("utf-8"))
+                      print(f"Succeeded with model={model} on attempt={attempt}")
+                      break
+                  except urllib.error.HTTPError as e:
+                      last_err = e
+                      err_body = e.read().decode("utf-8", errors="ignore")
+                      print(f"HTTP {e.code} on {model} (attempt {attempt}/3): {err_body[:300]}")
+                      if e.code in (429, 500, 502, 503, 504):
+                          time.sleep(3 * attempt)
+                          continue
+                      raise
+                  except Exception as e:
+                      last_err = e
+                      print(f"Error on {model} (attempt {attempt}/3): {e}")
+                      time.sleep(3 * attempt)
+              if data is not None:
+                  break
+
+          if data is None:
+              raise RuntimeError(f"All models failed. Last error: {last_err}")
 
           candidates = data.get("candidates", [])
           if candidates:
